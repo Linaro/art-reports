@@ -1,6 +1,6 @@
 # art-reports
 
-## setup (ubuntu)
+## Setup (ubuntu)
 
 1) required system packages
 
