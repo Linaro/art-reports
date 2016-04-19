@@ -4,6 +4,7 @@ from dateutil.relativedelta import relativedelta
 
 from django.test import TestCase
 from django.utils import timezone
+from mock import patch
 
 from django_dynamic_fixture import G
 
@@ -42,6 +43,28 @@ class ResultTestCase(TestCase):
         self.assertEqual(result.completed, False)
         testjob.completed = True
         self.assertEqual(result.completed, False)
+
+    def test_updated_at_on_creation(self):
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        self.assertTrue(result.updated_at is not None)
+
+    def test_testjobs_updated(self):
+
+        present = timezone.now()
+        past = present - relativedelta(days=1)
+
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        testjob = G(TestJob, result=result, completed=False, updated_at=present)
+
+        result.updated_at = past
+        self.assertEqual(True, result.testjobs_updated)
+
+        result.updated_at = present
+        self.assertEqual(False, result.testjobs_updated)
+
+        result.updated_at = None
+        result.testjobs_updated # we are happy it this just doesn't crash
+
 
 class ResultManagerTestCase(TestCase):
 
@@ -426,50 +449,9 @@ class TestJobTestCase(TestCase):
         job = TestJob()
         self.assertEqual({}, job.metadata)
 
-    def test_invalid_json(self):
-        job = TestJob(definition='//')
-        job.__extract_metadata__()
-        self.assertEqual({}, job.metadata)
-
-    def test_extract_metadata_from_empty_definition(self):
-        job = TestJob(definition=None)
-        job.__extract_metadata__() # just not crashing is good enough here
-
-    def test_extract_metadata_from_json_definition(self):
-        job = TestJob(definition='{ "metadata" : { "foo": "bar", "baz": "qux" } }')
-        job.__extract_metadata__()
-
-        self.assertEqual(job.metadata['foo'], 'bar')
-        self.assertEqual(job.metadata['baz'], 'qux')
-
-    def test_extract_metadata_from_nested_metadata(self):
-        job = TestJob(definition='{ "something": { "name": "foobar", "metadata" : { "foo": "bar", "baz": "qux" } } }')
-        job.__extract_metadata__()
-
-        self.assertEqual(job.metadata['foo'], 'bar')
-        self.assertEqual(job.metadata['baz'], 'qux')
-
-    def test_extract_metadata_from_lava_job(self):
-        job = TestJob(definition=u'{"actions": [{"command": "dummy_deploy", "metadata": {"foo": "bar"}}]}')
-        job.__extract_metadata__()
-        self.assertEqual(job.metadata['foo'], 'bar')
-
-    def test_extract_metadata_from_lava_job_with_multiple_actions(self):
-        job = TestJob(definition=u'{"actions": [{"command": "dummy_deploy", "metadata": {"foo": "bar"}}, {"command": "dummy_deploy", "metadata": {"baz": "qux"}}]}')
-        job.__extract_metadata__()
-        self.assertEqual(job.metadata['foo'], 'bar')
-        self.assertEqual(job.metadata['baz'], 'qux')
-
+    @patch("benchmarks.metadata.extract_metadata", { "foo": "bar" })
     def test_extracts_metadata_before_saving(self):
         result = G(Result, manifest__manifest=MINIMAL_XML)
         job = TestJob(result=result, definition='{"metadata": { "foo" : "bar"}}')
         job.save()
         self.assertEqual("bar", job.metadata['foo'])
-
-    def test_remove_tag(self):
-        result = G(Result, manifest__manifest=MINIMAL_XML)
-        job = G(TestJob, result=result, definition='{"metadata": { "foo" : "bar"}}')
-        self.assertEqual("bar", job.metadata['foo'])
-        job.definition = "{}"
-        job.save()
-        self.assertFalse("foo" in job.metadata.keys())

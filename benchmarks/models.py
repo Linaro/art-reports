@@ -1,5 +1,4 @@
 import hashlib
-import json
 import xml.etree.ElementTree as ET
 
 from django.db import models
@@ -8,6 +7,9 @@ from django.utils import timezone
 from django.db.models import Count
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.fields import HStoreField
+
+
+from benchmarks.metadata import extract_metadata
 
 
 class ManifestReduced(models.Model):
@@ -156,6 +158,7 @@ class Result(models.Model):
     gerrit_change_id = models.CharField(max_length=42, blank=True, default="")
 
     created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True, null=True)
 
     completed = models.BooleanField(default=False)
     reported = models.BooleanField(default=False)
@@ -193,6 +196,13 @@ class Result(models.Model):
             return self.baseline
         return None
 
+    @property
+    def testjobs_updated(self):
+        if not self.updated_at:
+            return True
+        jobs = self.test_jobs.filter(updated_at__gt=self.updated_at)
+        return jobs.exists()
+
     def __unicode__(self):
         return "%s - %s" % (self.pk, self.build_url)
 
@@ -212,11 +222,12 @@ class TestJob(models.Model):
     testrunnerurl = models.CharField(blank=True, default="https://validation.linaro.org/", max_length=256)
 
     created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True, null=True)
 
     metadata = HStoreField(default=dict)
 
     def save(self, *args, **kwargs):
-        self.__extract_metadata__()
+        self.metadata = extract_metadata(self.definition)
         super(TestJob, self).save(*args, **kwargs)
         test_jobs = self.result.test_jobs
         self.result.completed = (test_jobs.count() == test_jobs.filter(completed=True).count())
@@ -227,32 +238,6 @@ class TestJob(models.Model):
 
     def __unicode__(self):
         return '<%s %s#%s %s>' % (self.id, self.result.build_id, self.result.name, self.status)
-
-    def __extract_metadata__(self):
-        if self.definition:
-            possible_loaders = [
-                json.loads,
-            ]
-            for loader in possible_loaders:
-                try:
-                    data = loader(self.definition)
-                    self.metadata = {}
-                    self.__extract_metadata_recursively__(data)
-                    return
-                except ValueError:
-                    pass
-
-    def __extract_metadata_recursively__(self, data):
-        if type(data) is dict:
-            for key in data:
-                if key == 'metadata':
-                    for k in data[key]:
-                        self.metadata[k] = data[key][k]
-                else:
-                    self.__extract_metadata_recursively__(data[key])
-        elif type(data) is list:
-            for item in data:
-                self.__extract_metadata_recursively__(item)
 
 
 class Benchmark(models.Model):
