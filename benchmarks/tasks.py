@@ -24,56 +24,21 @@ logger = get_task_logger("tasks")
 
 @celery_app.task(bind=True)
 def set_testjob_results(self, testjob):
+    try:
+        test_results = get_testjob_data(testjob)
+        store_testjob(testjob, test_results)
+    except testminer.LavaServerException as ex:
+        if ex.status_code == 503:
+            # server is too busy or in maintaince; bail out, will try again later
+            return
+        else:
+            raise
 
-    logger.info("Fetch benchmark results for %s" % testjob)
-
-    netloc = urlparse.urlsplit(testjob.testrunnerurl).netloc
-    username, password = settings.CREDENTIALS[netloc]
-    tester = getattr(testminer, testjob.testrunnerclass)(
-        testjob.testrunnerurl, username, password
-    )
-
-    testjob.status = tester.get_test_job_status(testjob.id)
-    testjob.url = tester.get_job_url(testjob.id)
-
-    if not testjob.initialized:
-        testjob.testrunnerclass = tester.get_result_class_name(testjob.id)
-        testjob.initialized = True
-        testjob.save()
-        tester = getattr(testminer, testjob.testrunnerclass)(
-            testjob.testrunnerurl, username, password
-        )
-
-    if testjob.status not in ["Complete", "Incomplete", "Canceled"]:
-        logger.debug("Saving job({0}) status: {1}".format(testjob.id, testjob.status))
-        testjob.save()
-        return
-
-    testjob.definition = tester.get_test_job_details(testjob.id)['definition']
-    testjob.completed = True
-    logger.debug("Test job({0}) completed: {1}".format(testjob.id, testjob.completed))
-    if testjob.status in ["Incomplete", "Canceled"]:
-        logger.debug("Saving job({0}) status: {1}".format(testjob.id, testjob.status))
-        testjob.save()
-        return
-
-    logger.debug("Calling testminer")
-    logger.debug("Tester class:{0}".format(tester.__class__.__name__))
-    logger.debug("Testjob:{0}".format(testjob.id))
-    test_results = tester.get_test_job_results(testjob.id)
-
-    if not test_results and testjob.testrunnerclass != "GenericLavaTestSystem":
-        testjob.status = "Results Missing"
-        testjob.save()
-        return
-
-    datafile_name, datafile_content = tester.get_result_data(testjob.id)
-
-    if datafile_name and datafile_content:
-        datafile = ContentFile(datafile_content)
-        testjob.data.save(datafile_name, datafile, save=False)
-
+def store_testjob(testjob, test_results):
     testjob.save()
+
+    if not test_results:
+        return
 
     for result in test_results:
         benchmark, _ = models.Benchmark.objects.get_or_create(
@@ -96,7 +61,58 @@ def set_testjob_results(self, testjob):
                 benchmark=benchmark
             )
 
-    testjob.save()
+
+def get_testjob_data(testjob):
+
+    logger.info("Fetch benchmark results for %s" % testjob)
+
+    netloc = urlparse.urlsplit(testjob.testrunnerurl).netloc
+    username, password = settings.CREDENTIALS[netloc]
+    tester = getattr(testminer, testjob.testrunnerclass)(
+        testjob.testrunnerurl, username, password
+    )
+
+    testjob.status = tester.get_test_job_status(testjob.id)
+    testjob.url = tester.get_job_url(testjob.id)
+
+    if not testjob.initialized:
+        testjob.testrunnerclass = tester.get_result_class_name(testjob.id)
+        testjob.initialized = True
+        tester = getattr(testminer, testjob.testrunnerclass)(
+            testjob.testrunnerurl, username, password
+        )
+
+    if testjob.status not in ["Complete", "Incomplete", "Canceled"]:
+        logger.debug("Job({0}) status: {1}".format(testjob.id, testjob.status))
+        return
+
+    testjob.definition = tester.get_test_job_details(testjob.id)['definition']
+    testjob.completed = True
+    logger.debug("Test job({0}) completed: {1}".format(testjob.id, testjob.completed))
+    if testjob.status in ["Incomplete", "Canceled"]:
+        logger.debug("Job({0}) status: {1}".format(testjob.id, testjob.status))
+        return
+
+    logger.debug("Calling testminer")
+    logger.debug("Tester class:{0}".format(tester.__class__.__name__))
+    logger.debug("Testjob:{0}".format(testjob.id))
+
+    # already got test results; bail out
+    if testjob.result.data.count() > 0:
+        return
+
+    test_results = tester.get_test_job_results(testjob.id)
+
+    if not test_results and testjob.testrunnerclass != "GenericLavaTestSystem":
+        testjob.status = "Results Missing"
+        return
+
+    datafile_name, datafile_content = tester.get_result_data(testjob.id)
+
+    if datafile_name and datafile_content:
+        datafile = ContentFile(datafile_content)
+        testjob.data.save(datafile_name, datafile, save=False)
+
     tester.cleanup()
 
     # ToDo: not implemented yet. DO NOT REMOVE
@@ -115,6 +131,8 @@ def set_testjob_results(self, testjob):
     #    parameters = {}
     #    if 'parameters' in result.keys():
     #        parameters = result['parameters']
+
+    return test_results
 
 
 @celery_app.task(bind=True)
@@ -159,8 +177,8 @@ def update_jenkins(self, result):
         # whether a build exists or not, it will just crash on
         # NullPointerException if the build we are trying to update does not
         # exist.
-        if re.match('NullPointerException', error.message) and \
-           re.match('hudson.cli.SetBuildDescriptionCommand.run', error.message):
+        if re.match('NullPointerException', error.output) and \
+           re.match('hudson.cli.SetBuildDescriptionCommand.run', error.output):
             logger.warning("Exception when updating build description - build not found")
             logger.warning(error.message)
         else:
