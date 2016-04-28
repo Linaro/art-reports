@@ -65,6 +65,34 @@ class ResultTestCase(TestCase):
         result.updated_at = None
         result.testjobs_updated # we are happy it this just doesn't crash
 
+    def test_testrunnerclass_simple(self):
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        testjob = G(TestJob, result=result, completed=True, testrunnerclass='ArtMicrobenchmarksTestResults')
+        self.assertEqual('ArtMicrobenchmarksTestResults', result.testrunnerclass)
+
+    def test_testrunnerclass_none(self):
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        self.assertEqual('TestSystem', result.testrunnerclass)
+
+    def test_testrunnerclass_ignore_abstract_testrunner_1(self):
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        G(TestJob, result=result, completed=True, testrunnerclass='GenericLavaTestSystem')
+        G(TestJob, result=result, completed=True, testrunnerclass='ArtMicrobenchmarksTestResults')
+        self.assertEqual('ArtMicrobenchmarksTestResults', result.testrunnerclass)
+
+    def test_testrunnerclass_ignore_abstract_testrunner_2(self):
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        G(TestJob, result=result, completed=True, testrunnerclass='ArtMicrobenchmarksTestResults')
+        G(TestJob, result=result, completed=True, testrunnerclass='GenericLavaTestSystem')
+        self.assertEqual('ArtMicrobenchmarksTestResults', result.testrunnerclass)
+
+    def test_testrunnerclass_error(self):
+        result = G(Result, manifest__manifest=MINIMAL_XML)
+        G(TestJob, result=result, completed=True, testrunnerclass='ArtMicrobenchmarksTestResults')
+        G(TestJob, result=result, completed=True, testrunnerclass='Foobar')
+        with self.assertRaises(LookupError):
+            result.testrunnerclass
+
 
 class ResultManagerTestCase(TestCase):
 
