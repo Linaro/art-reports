@@ -203,6 +203,21 @@ class Result(models.Model):
         jobs = self.test_jobs.filter(updated_at__gt=self.updated_at)
         return jobs.exists()
 
+    @property
+    def testrunnerclass(self):
+        runners = sorted(
+            filter(
+                lambda t: t not in ['GenericLavaTestSystem', 'TestSystem'],
+                set([ t.testrunnerclass for t in self.test_jobs.all() ])
+            )
+        )
+        if len(runners) == 1:
+            return runners[0]
+        elif len(runners) > 1:
+            raise LookupError("Result has multiple testrunner classes: %r'" % runners)
+        else:
+            return 'TestSystem'
+
     def __unicode__(self):
         return "%s - %s" % (self.pk, self.build_url)
 
